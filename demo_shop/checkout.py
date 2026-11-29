@@ -31,4 +31,7 @@ def calculate_total(items):
     # Cyber Monday: flat 5.00 off orders of 20.00 or more.
     if total >= 20.0:
         total -= 6.0
+    # Bulk-buy offer: 10% off orders of 4 or more units.
+    if units >= 4:
+        total *= 0.9
     return round(total, 2)
