@@ -109,14 +109,21 @@ def facts(store, release):
             health.append((STAGE_LABEL.get(d.get("stage"), d.get("stage", "?")), d.get("new"), d.get("old"),
                            "switched off"))
 
+    def from_slack(ts):  # a Slack button press just before the approval (see pr_handler._on_slack)
+        return any(_data(e).get("command") == "/approve" and 0 <= ts - e["ts"] <= 60
+                   for e in by_kind.get("slack_pressed", []))
+
     approvals = []
     if first("plan_approved"):
+        ts = first("plan_approved")["ts"]
         approvals.append(("Release plan", _who(_data(first("plan_approved")).get("by") or plan.get("approved_by")),
-                          first("plan_approved")["ts"], "`/approve` on the PR"))
+                          ts, "Slack button" if from_slack(ts) else "`/approve` on the PR"))
     if first("approved"):
         by = _data(first("approved")).get("by") or release.get("approved_by")
-        approvals.append(("Release to everyone", _who(by), first("approved")["ts"],
-                          "dashboard button" if by == "dashboard" else "`/approve` on the PR"))
+        ts = first("approved")["ts"]
+        approvals.append(("Release to everyone", _who(by), ts,
+                          "dashboard button" if by == "dashboard" else
+                          "Slack button" if from_slack(ts) else "`/approve` on the PR"))
     if first("cleanup_merged"):
         approvals.append((f"Cleanup PR #{release.get('cleanup_pr')}", "merged on GitHub",
                           first("cleanup_merged")["ts"], "merge"))

@@ -90,7 +90,7 @@ The same steps in more detail:
 | Roll out | Manual % changes, dashboard watching | Bot widens one Flagsmith segment in place: staff → +5% → +25%, each stage gated on errors and p95 latency, new path vs old |
 | It breaks | Someone notices eventually | The **rule you approved** turns the flag off at once; numbers posted, then an **AI diagnosis** with the failing line; then a **fix PR** that touches only the new code |
 | Is it better? | Unknown | The 100% approval request includes **new vs old conversion with a significance test** |
-| Go to 100% | Another manual step | `/approve` (approval **#2**) or one click on the local dashboard |
+| Go to 100% | Another manual step | `/approve` (approval **#2**), a **Slack** button, or one click on the local dashboard |
 | Clean up | Rarely happens | Bot opens a **cleanup PR** removing the flag and the old path; merging it (approval **#3**) deletes the flag and segment from Flagsmith |
 | Audit | Scattered | A **release report** on the PR: timeline, who approved what and how, numbers per stage |
 
@@ -112,13 +112,13 @@ This is deliberately **not** "an AI that releases code". It's a release process 
 flowchart TD
     A["AI agent or human opens a PR"] --> B["Bot triages it: risk tier with cited lines, function to flag, success metric"]
     B --> C["Bot posts the release plan on the PR. Nothing is created yet"]
-    C -->|"HUMAN 1: /approve the plan"| D["Bot commits the flag wrapper to the PR and creates the flag, off"]
+    C -->|"HUMAN 1: /approve or Slack"| D["Bot commits the flag wrapper to the PR and creates the flag, off"]
     D --> E["Human merges. Bot checks the merged code matches the approved wrapper, then deploys"]
     E --> F["Stage 0: internal staff only"]
     F -->|"gates pass"| G["Stage 1: staff + 5 percent"]
     G -->|"gates pass"| H["Stage 2: staff + 25 percent"]
     H --> I["Approval request with the conversion comparison"]
-    I -->|"HUMAN 2: /approve or dashboard button"| J["Stage 3: everyone"]
+    I -->|"HUMAN 2: /approve, Slack or dashboard"| J["Stage 3: everyone"]
     J -->|"stays healthy"| K["Bot opens a cleanup PR removing the flag and old code"]
     K -->|"HUMAN 3: merge the cleanup PR"| L["Bot deletes the flag and segment. Release report posted"]
     F -->|"gate fails"| X["Approved rule switches the flag off for everyone"]
@@ -304,12 +304,12 @@ flowchart LR
 
 | Path | What it is |
 |---|---|
-| [`autopilot/`](autopilot) | The bot. `pr_handler.py` (PR flow and commands), `llm.py` (Groq calls + validation), `transformer.py` (wrap/unwrap), `engine.py` (stages + switch-off rule), `health.py`, `policy.py` (risk tiers + safety bounds), `experiment.py` (conversion test), `cleanup.py`, `fix_pr.py`, `report.py`, `plan_comment.py`, `pr_notifier.py`, `dashboard.py` + `dashboard.html`, `store.py` (SQLite), `server.py`, `flagsmith_client.py`, `github_client.py`. |
+| [`autopilot/`](autopilot) | The bot. `pr_handler.py` (PR flow and commands), `llm.py` (Groq calls + validation), `transformer.py` (wrap/unwrap), `engine.py` (stages + switch-off rule), `health.py`, `policy.py` (risk tiers + safety bounds), `experiment.py` (conversion test), `cleanup.py`, `fix_pr.py`, `report.py`, `plan_comment.py`, `pr_notifier.py`, `dashboard.py` + `dashboard.html`, `slack.py` (optional Slack approvals), `store.py` (SQLite), `server.py`, `flagsmith_client.py`, `github_client.py`. |
 | [`autopilot_sdk/`](autopilot_sdk) | The small library an app imports: `flag_on(name)` (fails safe to the old path), FastAPI middleware for `X-User-Id` / `X-Internal`, `track(event)`, and the metrics reporter. Reusable in any FastAPI app. |
 | [`demo_shop/`](demo_shop) | A tiny FastAPI shop. `/checkout` prices a cart; `/order` places it. `checkout.py` is the file the demo PRs change. |
 | [`simulator/`](simulator) | Simulated shoppers: rotating user IDs, ~10% staff, and a buy probability that falls as the price rises, so a better price really converts better. |
 | [`scripts/`](scripts) | Read-only setup checks against the real accounts. |
-| [`tests/`](tests) | 280 offline tests. |
+| [`tests/`](tests) | 303 offline tests. |
 
 **LLM:** Groq, model `openai/gpt-oss-120b`, with strict JSON-schema outputs. Three calls: triage, plan prose, diagnosis. The free tier is enough for the whole demo.
 
@@ -424,10 +424,42 @@ python -m autopilot teardown <flag>    # delete a flag and its segment (asks you
 
 `http://localhost:8000/dashboard` shows every release with its lifecycle, live gates (the same `judge` function the engine acts on), new-vs-old error-rate and p95 charts with stage markers and the switch-off limit, the conversion panel, the diagnosis, and the event log. It has **Approve: release to everyone** and **Switch off now** buttons, echoed on the PR as "the dashboard".
 
+### Slack approvals (optional)
+
+With Slack configured, every approval request also goes to a Slack channel with buttons: **Approve plan / Reject** for a proposed plan, and **Release to everyone / Switch off** when all stages are healthy (with the conversion result). A press runs exactly the same code as the PR comment: the same approver list, the same state checks (so the first approval wins), and it's written on the PR as well ("@user pressed **Approve** in Slack"), so the PR stays the record. The release report labels those approvals "Slack button".
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Bot as Release Autopilot
+    participant Slack
+    actor Human as Approver
+    participant GH as GitHub PR
+    Bot->>Slack: approval request with buttons
+    Human->>Slack: presses Approve
+    Slack->>Bot: signed request through the tunnel
+    Bot->>Bot: check signature and age, map the Slack user to an allowed GitHub user
+    Bot->>GH: "@user pressed Approve in Slack"
+    Bot->>Bot: run the same code as a /approve comment
+    Bot->>GH: the usual result comment
+    Bot->>Slack: private reply to the presser, buttons removed
+```
+
+Setup: create a Slack app with the bot scope `chat:write` and interactivity turned on, with the Request URL `https://<your-ngrok-domain>/slack/actions`; install it and invite it to the channel. Then set in `.env`:
+
+| Setting | Value |
+|---|---|
+| `SLACK_BOT_TOKEN` | Bot User OAuth Token (`xoxb-…`) |
+| `SLACK_SIGNING_SECRET` | the app's Signing Secret |
+| `SLACK_CHANNEL_ID` | the channel's ID (starts with `C`) |
+| `SLACK_APPROVERS` | Slack member ID → GitHub username, e.g. `U01ABCDEF:octocat` (the GitHub user must also be in `ALLOWED_APPROVERS`) |
+
+Slack stays off unless all four are set; the bot prints which mode it's in at startup.
+
 ## 10. Tests and CI
 
 ```powershell
-python -m pytest -q      # 280 tests, offline: no Flagsmith, GitHub or Groq calls
+python -m pytest -q      # 303 tests, offline: no Flagsmith, GitHub or Groq calls
 ```
 
 The tests cover the transformer (every refusal, signatures, decorators, async, CRLF), the LLM validation (recorded responses, including garbage and invalid citations), the full PR flow against fakes, the rollout engine and gates, cleanup, fix PRs, the dashboard, the conversion test (checked against `statsmodels` to 6 decimals) and the release report.
@@ -440,6 +472,7 @@ One honest note: the suite tests Release Autopilot, not the shop's pricing rules
 
 - **The bot never runs PR code.** Its process holds the Flagsmith and GitHub keys, and PRs may come from AI agents, so it only parses and compiles. Tests run in GitHub Actions without secrets.
 - **Webhooks are HMAC-verified** with `GITHUB_WEBHOOK_SECRET`. Comments from users outside `ALLOWED_APPROVERS` change nothing.
+- **Slack requests are verified** with Slack's signing secret and rejected if older than five minutes (no replays). Only Slack users mapped in `SLACK_APPROVERS` to an allowed GitHub user can approve.
 - **Separate keys:** the Organisation API key stays in the bot; the app gets only a server-side environment key.
 - **The dashboard is local-only:** requests that came through the tunnel (`X-Forwarded-For` / `Forwarded`) or with a non-localhost `Host` get 404, and every button press needs a per-run token embedded in the page.
 - **Error reports carry no user data:** the SDK sends the error type, a truncated message and the failing `file:line` in app code; never request bodies.
@@ -454,7 +487,6 @@ One honest note: the suite tests Release Autopilot, not the shop's pricing rules
 - **Flagsmith's `__future__` update endpoint is experimental** and may change; every call is isolated in `flagsmith_client.py` so a change is a one-line fix.
 - **Conversion is computed by the bot**, not by Flagsmith Experimentation (see section 6).
 - **The AI can be wrong.** That's why its citations are checked, its numbers are never used, its fixes must compile and touch only the new code, and it never takes a safety action. PR #19 shows a correct diagnosis with a fix the rules refused.
-- **Slack approvals** were planned and cut for time; the PR comments and the dashboard are the approval paths.
 
 ## 13. About the demo PRs
 

@@ -13,11 +13,13 @@ import json
 import secrets
 import time
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from autopilot import dashboard
+from autopilot import slack
 from autopilot.webhooks import parse_event, verify_signature
 
 PAGE = Path(__file__).with_name("dashboard.html")
@@ -34,7 +36,7 @@ def is_local(request):
 
 
 def create_app(store, github_secret=None, github_repo=None, log=print, engine=None,
-               dashboard_token=None, clock=time.time):
+               dashboard_token=None, clock=time.time, slack_secret=None, slack_approvers=None):
     app = FastAPI(title="Release Autopilot")
     token = dashboard_token or secrets.token_urlsafe(24)
     not_found = JSONResponse({"detail": "Not Found"}, status_code=404)
@@ -76,6 +78,25 @@ def create_app(store, github_secret=None, github_repo=None, log=print, engine=No
             return JSONResponse({"ignored": True}, status_code=202)
         queued = store.add_github_event(request.headers.get("X-GitHub-Delivery"), event)
         return JSONResponse({"queued": queued}, status_code=202)
+
+    @app.post("/slack/actions")
+    async def slack_actions(request: Request):
+        """Slack button presses. Checked and queued here; the bot loop acts on them."""
+        if not slack_secret:
+            return not_found
+        body = await request.body()
+        if not slack.verify_signature(slack_secret, body, request.headers.get("X-Slack-Request-Timestamp"),
+                                      request.headers.get("X-Slack-Signature"), now=clock()):
+            log("[slack] rejected a request with a missing, wrong or old signature")
+            return JSONResponse({"error": "bad signature"}, status_code=401)
+        try:
+            payload = json.loads(parse_qs(body.decode()).get("payload", [""])[0])
+        except (ValueError, UnicodeDecodeError):
+            return JSONResponse({"error": "no payload"}, status_code=400)
+        parsed = slack.parse_action(payload, slack_approvers or {})
+        if parsed:
+            store.add_github_event(*parsed)
+        return JSONResponse({}, status_code=200)  # Slack needs a 200 within 3 seconds
 
     @app.get("/releases")
     def releases():

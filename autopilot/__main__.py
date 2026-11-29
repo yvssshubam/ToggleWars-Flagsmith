@@ -38,6 +38,7 @@ from autopilot.pr_handler import PRHandler, git_pull
 from autopilot.pr_notifier import PRNotifier
 from autopilot.report import ReleaseReporter, build as build_report
 from autopilot.server import create_app
+from autopilot.slack import SlackClient, SlackNotifier, parse_approvers
 from autopilot.store import Store
 
 DB_PATH = "autopilot.db"
@@ -53,8 +54,19 @@ def github_settings():
     return token, repo, secret, approvers
 
 
-def serve(store, port, github_secret=None, github_repo=None, engine=None):
-    app = create_app(store, github_secret=github_secret, github_repo=github_repo, engine=engine)
+def slack_settings():
+    """(token, signing_secret, channel, {slack_user: github_user}), or None if Slack isn't configured."""
+    token, secret, channel = (os.environ.get(n, "").strip()
+                              for n in ("SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET", "SLACK_CHANNEL_ID"))
+    approvers = parse_approvers(os.environ.get("SLACK_APPROVERS", ""))
+    if not (token and secret and channel and approvers):
+        return None
+    return token, secret, channel, approvers
+
+
+def serve(store, port, github_secret=None, github_repo=None, engine=None, slack_secret=None, slack_approvers=None):
+    app = create_app(store, github_secret=github_secret, github_repo=github_repo, engine=engine,
+                     slack_secret=slack_secret, slack_approvers=slack_approvers)
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
@@ -70,7 +82,7 @@ def serve(store, port, github_secret=None, github_repo=None, engine=None):
 
 def run_bot(engine, store, port, tick_seconds):
     settings = github_settings()
-    handler = gh = llm = cleanup = reporter = fixes = None
+    handler = gh = llm = cleanup = reporter = fixes = slack = slack_client = None
     if settings:
         token, repo, secret, approvers = settings
         gh = GitHubClient(token, repo)
@@ -83,12 +95,23 @@ def run_bot(engine, store, port, tick_seconds):
         cleanup = Cleanup(store, gh, engine.fs, git_pull, approvers=approvers)
         reporter = ReleaseReporter(store, gh, llm)
         fixes = FixPR(store, gh, approvers=approvers)
+        slack_config = slack_settings()
+        if slack_config:
+            slack_client = SlackClient(slack_config[0])
+            slack = SlackNotifier(store, slack_client, slack_config[2], repo)
         handler = PRHandler(store, gh, approvers, llm=llm, fs=engine.fs, engine=engine, cleanup=cleanup,
-                            fixes=fixes)
-        server = serve(store, port, github_secret=secret, github_repo=repo, engine=engine)
+                            fixes=fixes, slack=slack)
+        server = serve(store, port, github_secret=secret, github_repo=repo, engine=engine,
+                       slack_secret=slack_config[1] if slack_config else None,
+                       slack_approvers=slack_config[3] if slack_config else None)
         print(f"GitHub: watching {repo}; approvers: {', '.join(approvers) or 'NONE (nobody can approve)'}")
         print(f"        webhook endpoint http://127.0.0.1:{port}/webhooks/github "
               f"(expose it with: ngrok http {port})")
+        if slack_config:
+            print(f"Slack: approval requests go to channel {slack_config[2]}; buttons arrive at /slack/actions; "
+                  f"{len(slack_config[3])} Slack approver(s) linked")
+        else:
+            print("Slack: off (set SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, SLACK_CHANNEL_ID, SLACK_APPROVERS to turn it on)")
     else:
         server = serve(store, port, engine=engine)
         print("GitHub not configured (needs GITHUB_TOKEN, GITHUB_REPO, GITHUB_WEBHOOK_SECRET in .env): CLI-only mode")
@@ -113,6 +136,8 @@ def run_bot(engine, store, port, tick_seconds):
                 fixes.tick()  # handles its own GitHub errors
             if reporter:
                 reporter.tick()  # handles its own GitHub errors
+            if slack:
+                slack.tick()  # handles its own Slack errors
             idle = not store.active_releases()
             if idle and not idle_reported:
                 print("No active releases. Waiting (Ctrl+C to stop)...")
@@ -124,6 +149,8 @@ def run_bot(engine, store, port, tick_seconds):
         server.should_exit = True
         if gh:
             gh.close()
+        if slack_client:
+            slack_client.close()
         if llm:
             llm.close()
 

@@ -81,9 +81,10 @@ def preview_diff(file, before, after):
 
 class PRHandler:
     def __init__(self, store, gh, approvers, llm=None, fs=None, engine=None, deploy=git_pull,
-                 cleanup=None, fixes=None, log=print):
+                 cleanup=None, fixes=None, log=print, slack=None):
         self.store, self.gh, self.llm, self.fs, self.log = store, gh, llm, fs, log
         self.engine, self.deploy, self.cleanup, self.fixes = engine, deploy, cleanup, fixes
+        self.slack = slack  # SlackNotifier, for replies to Slack button presses (optional)
         self.approvers = {a.strip().lower() for a in approvers if a.strip()}
 
     def process_pending(self):
@@ -104,7 +105,28 @@ class PRHandler:
             return self._on_pr(event)
         if event["kind"] == "comment":
             return self._on_comment(event)
+        if event["kind"] == "slack":
+            return self._on_slack(event)
         return "ignored"
+
+    def _on_slack(self, ev):
+        """A Slack button press: written on the PR, then run as the same command a PR comment gives."""
+        number, command, author = ev["number"], ev["body"], ev.get("author")
+        if not author:
+            self.log(f"[slack] PR #{number}: {command} from Slack user {ev.get('slack_user')} refused "
+                     "(not on SLACK_APPROVERS)")
+            result = "slack_not_authorised"
+        else:
+            label = _SLACK_LABELS.get(command, command)
+            release = self.store.release_for_pr(number)
+            if release:  # so the release report can say the approval came from Slack
+                self.store.add_event(release["id"], "slack_pressed", f"{label} pressed in Slack by @{author}",
+                                     {"by": author, "command": command})
+            self.gh.post_comment(number, f"@{author} pressed **{label}** in Slack.")
+            result = self._on_comment({"kind": "comment", "number": number, "author": author, "body": command})
+        if self.slack:
+            self.slack.feedback(ev, result)
+        return result
 
     # --- pull requests ---------------------------------------------------------
 
@@ -625,6 +647,9 @@ class PRHandler:
         self.gh.post_comment(number, f"Plan updated: {change}. The plan comment above shows the new values.")
         self.log(f"[github] PR #{number}: {change}")
         return "set"
+
+
+_SLACK_LABELS = {"/approve": "Approve", "/reject": "Reject", "/rollback": "Switch off"}
 
 
 def _is_fix(release):
