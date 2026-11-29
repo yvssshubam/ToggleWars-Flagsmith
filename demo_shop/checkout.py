@@ -13,22 +13,11 @@ class UnknownItem(ValueError):
 
 
 def calculate_total(items):
-    categories = {
-        "tea": "drinks",
-        "coffee": "drinks",
-        "mug": "merchandise",
-    }
-    category_discounts = {
-        "drinks": 0.90,
-        "merchandise": 0.85,
-    }
     total = 0.0
     for item in items:
         if item["sku"] not in PRICES:
             raise UnknownItem(item["sku"])
-        line_price = PRICES[item["sku"]] * item["qty"]
-        category = categories[item["sku"]]
-        total += line_price * category_discounts[category]
+        total += PRICES[item["sku"]] * item["qty"]
     # New: Black Friday - 25% off orders of 50.00 or more, 20% off orders of 30.00 or more.
     if total >= 50:
         total *= 0.75
