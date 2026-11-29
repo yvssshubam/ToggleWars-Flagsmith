@@ -1,0 +1,28 @@
+# Runs the test suite on every pull request and on pushes to main.
+# The bot never runs PR code (its process holds the Flagsmith and GitHub keys),
+# so PR code is tested here instead. This workflow uses no secrets, and its
+# token can only read the repository.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
