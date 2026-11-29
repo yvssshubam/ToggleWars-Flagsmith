@@ -17,7 +17,7 @@ Entry for **Track 02 (AI Agents and Feature Flags)** of *Toggle Wars*, the WeMak
 
 1. [The problem](#1-the-problem)
 2. [Who it's for: the customer journey](#2-who-its-for-the-customer-journey)
-3. [What we focused on](#3-what-we-focused-on)
+3. [Design focus](#3-design-focus)
 4. [How it works](#4-how-it-works)
 5. [It ran for real: the evidence](#5-it-ran-for-real-the-evidence)
 6. [How Flagsmith is used](#6-how-flagsmith-is-used)
@@ -38,7 +38,7 @@ AI coding agents now open pull requests faster than teams can safely release the
 - In LaunchDarkly's 2026 AI Control Gap Report, **94%** of respondents said AI has increased their code velocity, but **91%** said it has made them more cautious about pushing to production. ([SD Times](https://sdtimes.com/release-automation/launchdarkly-introduces-automating-release-safeguards-for-ai-written-code/))
 - New Relic's 2026 State of AI Coding report found that **94%** of leaders rate AI-generated code as higher quality than human code *at review time*, yet **82%** had at least one production failure tied to AI-generated code in the past six months. ([New Relic](https://newrelic.com/press-release/20260610))
 
-That second finding is the heart of it: **AI code looks right in review and breaks in production.** Our own demo reproduced it (section 5): an agent wrote a clean, compiling, reasonable-looking change that crashed for about 4 in 10 carts the moment real traffic hit it.
+That second finding is the heart of it: **AI code looks right in review and breaks in production.** The demo for this project reproduced it (section 5): an agent wrote a clean, compiling, reasonable-looking change that crashed for about 4 in 10 carts the moment real traffic hit it.
 
 Feature flags are the known answer: ship the code dark, show it to a few users, watch, widen, and switch off if it misbehaves. But doing that by hand for every AI-written PR is a pile of toil that nobody keeps up with:
 
@@ -94,9 +94,9 @@ The same steps in more detail:
 | Clean up | Rarely happens | Bot opens a **cleanup PR** removing the flag and the old path; merging it (approval **#3**) deletes the flag and segment from Flagsmith |
 | Audit | Scattered | A **release report** on the PR: timeline, who approved what and how, numbers per stage |
 
-## 3. What we focused on
+## 3. Design focus
 
-We deliberately did **not** build "an AI that releases code". We built a release process where the AI does the reading and writing, and fixed rules do every safety action.
+This is deliberately **not** "an AI that releases code". It's a release process where the AI does the reading and writing, and fixed rules take every safety action.
 
 1. **Human approval is the product, not a checkbox.** Three approval points: the plan (which includes the switch-off rule), the release to everyone, and the cleanup merge. The bot only ever acts inside a plan a human approved, and announces every action on the PR. Automatic switch-off exists, but **as a rule the human approved**, not a decision the bot makes.
 2. **AI writes and explains; rules decide.** The AI triages risk, picks the function to flag, names the flag, writes the explanations and diagnoses failures. It never advances a stage or turns a flag on or off. The risk tier only selects one of three **fixed policy templates**.
@@ -270,7 +270,7 @@ flowchart TD
 
 **Auth:** the bot uses an **Organisation API key** (`Authorization: Api-Key …`) for the Admin API. The app uses only a **server-side environment key** and never sees the Organisation key.
 
-**About Flagsmith Experimentation:** we checked whether experiment results can be read through the API (for the conversion comparison). We found no results API (Experimentation is an Enterprise beta whose docs describe reading results in the dashboard), so the bot computes the comparison itself from the app's own events and labels it **"computed by Release Autopilot, not by Flagsmith Experimentation"** everywhere it appears.
+**About Flagsmith Experimentation:** I checked whether experiment results can be read through the API (for the conversion comparison). There is no results API that I could find (Experimentation is an Enterprise beta whose docs describe reading results in the dashboard), so the bot computes the comparison itself from the app's own events and labels it **"computed by Release Autopilot, not by Flagsmith Experimentation"** everywhere it appears.
 
 ## 7. Architecture
 
@@ -367,7 +367,7 @@ Copy-Item demo_shop\.env.example demo_shop\.env
 | `.env` | `ALLOWED_APPROVERS` | GitHub usernames allowed to approve, comma-separated |
 | `.env` | `GROQ_API_KEY` | Groq key |
 | `demo_shop/.env` | `FLAGSMITH_SERVER_KEY` | Production server-side key |
-| `demo_shop/.env` | `FLAGSMITH_REFRESH_SECONDS` | how often the shop re-reads flags (we used 60 for the demo) |
+| `demo_shop/.env` | `FLAGSMITH_REFRESH_SECONDS` | how often the shop re-reads flags (60 in the demo) |
 
 The shop reads **only** `demo_shop/.env`, so the Organisation key never enters the shop's process.
 
@@ -461,7 +461,7 @@ One honest note: the suite tests Release Autopilot, not the shop's pricing rules
 The two headline PRs were written by **Google Antigravity CLI**, Google's coding agent, from the task text quoted in each PR's description. The agent worked in its own clone (without any `.env` file), made the change, committed it and pushed its branch; the PR was then opened from the maintainer's account. Google Jules, which opens PRs itself, was read-only ahead of its 31 December 2026 wind-down, so it couldn't start new tasks. Release Autopilot handles a PR the same way whoever opens it.
 
 - **PR #16 (good change):** the agent's code went through unchanged.
-- **PR #19 (buggy change):** the task we gave the agent listed categories for three of the shop's four products (no `beans`) and said no fallbacks were needed. The agent's code followed it literally, so carts containing beans crash. We set up the gap in the task on purpose; the agent wrote the bug itself, and no line was edited by hand. It's exactly the kind of plausible, compiling, review-passing change this project exists to catch. (PR #19 is the same commit as PR #18, re-opened after the merge race described in section 5.)
+- **PR #19 (buggy change):** the agent's task listed categories for three of the shop's four products (no `beans`) and said no fallbacks were needed. The agent's code followed it literally, so carts containing beans crash. The gap in the task was set up on purpose; the agent wrote the bug itself, and no line was edited by hand. It's exactly the kind of plausible, compiling, review-passing change this project exists to catch. (PR #19 is the same commit as PR #18, re-opened after the merge race described in section 5.)
 - The earlier PRs (#5–#15) were written by hand while building the project; the division-by-zero in #6 and #13 was planted on purpose to test the switch-off, diagnosis and fix-PR paths.
 
 ---
