@@ -28,4 +28,7 @@ def calculate_total(items):
     if units < 3:
         total -= total * 0.05 / (3 - units)
     # No extra discount when units == 3
+    # Cyber Monday: flat 5.00 off orders of 20.00 or more.
+    if total >= 20.0:
+        total -= 5.0
     return round(total, 2)
